@@ -166,6 +166,13 @@ async function main() {
       );
     });
 
+    await test('上传失败提示用通俗中文说明原因和下一步', async () => {
+      assert.match(engineMod.diagnosePushError('remote: error: GH006: Protected branch update failed'), /不允许直接上传/);
+      assert.match(engineMod.diagnosePushError('! [rejected] main -> main (non-fast-forward)'), /先拉取并合并/);
+      assert.match(engineMod.diagnosePushError('fatal: unable to access: Could not resolve host: github.com'), /检查网络/);
+      assert.match(engineMod.diagnosePushError('remote: error: GH013: secret scanning push protection'), /密码或密钥/);
+    });
+
     await test('inspectRepo 识别未初始化目录', async () => {
       writeFileSync(join(projectDir, 'index.js'), 'console.log("hello");\n', 'utf8');
       writeFileSync(join(projectDir, '说明文档.md'), '# 中文文件名测试\n', 'utf8');
@@ -254,6 +261,44 @@ async function main() {
       const history = engine.getHistory(10);
       assert.ok(history.length >= 2, `expected >=2 history items, got ${history.length}`);
       assert.equal(history[0].commitMessage, 'feat: upgrade demo output to v2');
+    });
+
+    await test('Codex CLI 推送成功并把 Codex 与无需上传结果写入 DSH 历史', async () => {
+      const codexDshHome = join(sandboxRoot, 'codex-dsh-home');
+      const sharedStateDir = join(codexDshHome, 'github-autopush');
+      const liveDshEngine = new engineMod.GitAutoPushEngine({}, { stateDir: sharedStateDir });
+      const liveUpdate = new Promise((resolveEvent, rejectEvent) => {
+        const timer = setTimeout(() => rejectEvent(new Error('DSH did not receive the Codex history update')), 5000);
+        liveDshEngine.once('history', (payload) => {
+          clearTimeout(timer);
+          resolveEvent(payload);
+        });
+      });
+      writeFileSync(join(projectDir, 'index.js'), 'console.log("hello from Codex");\n', 'utf8');
+      const cliPath = join(PACKAGE_ROOT, 'tools', 'codex-autopush.mjs');
+      const cliOutput = execFileSync(process.execPath, [cliPath, '--path', projectDir], {
+        encoding: 'utf8',
+        env: { ...process.env, DSH_HOME: codexDshHome },
+      });
+      assert.match(cliOutput, /\[Codex 上传\] 上传成功/);
+      assert.match(cliOutput, /已写入 DSH「上传记录」/);
+      const liveHistoryPayload = await liveUpdate;
+      assert.ok(liveHistoryPayload.items.some((item) => item.source === 'codex' && item.ok));
+      liveDshEngine.dispose();
+
+      const secondOutput = execFileSync(process.execPath, [cliPath, '--path', projectDir], {
+        encoding: 'utf8',
+        env: { ...process.env, DSH_HOME: codexDshHome },
+      });
+      assert.match(secondOutput, /无需上传/);
+
+      const codexEngine = new engineMod.GitAutoPushEngine({}, { stateDir: join(codexDshHome, 'github-autopush') });
+      const latest = codexEngine.getHistory(2);
+      assert.equal(latest[0].source, 'codex');
+      assert.equal(latest[0].status, 'up-to-date');
+      assert.equal(latest[1].source, 'codex');
+      assert.equal(latest[1].status, 'success');
+      codexEngine.dispose();
     });
 
     await test('保存 Token 后 getState / inspectRepo 绝不泄露明文', async () => {

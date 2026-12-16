@@ -1,8 +1,8 @@
 {
   "name": "dsh-github-autopush",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "DSH 自动 Git/GitHub 代码上传插件：提供 AI Agent 原生工具（状态检查、敏感信息扫描、智能 Commit 生成、自动初始化/建仓/推送）与 Web GUI 可视化推送面板。",
+  "description": "Codex 与 DSH 共用上传记录的 GitHub 自动上传插件：安全扫描、自动提交推送、通俗失败说明和可视化历史。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -18,6 +18,7 @@
   "files": [
     "lib",
     "tools",
+    "skills",
     "cordis.patch.yml",
     "README.md"
   ],

@@ -391,6 +391,72 @@ async function main() {
       }
     });
 
+    await test('全局 Git pre-push 钩子：原生 git push 首次计入配额、第二次拦截入队、环境变量可放行', async () => {
+      const hookDshHome = join(sandboxRoot, 'hook-dsh-home');
+      const hookStateDir = join(hookDshHome, 'github-autopush');
+      const hooksDir = join(hookStateDir, 'git-hooks');
+      mkdirSync(hooksDir, { recursive: true });
+      const nodePosix = process.execPath.replace(/\\/g, '/');
+      const hookScriptPosix = join(PACKAGE_ROOT, 'tools', 'git-pre-push-hook.mjs').replace(/\\/g, '/');
+      writeFileSync(
+        join(hooksDir, 'pre-push'),
+        `#!/bin/sh\nexec "${nodePosix}" "${hookScriptPosix}" "$@"\n`,
+        { encoding: 'utf8', mode: 0o755 },
+      );
+      const hooksDirPosix = hooksDir.replace(/\\/g, '/');
+      const baseEnv = {
+        ...process.env,
+        DSH_HOME: hookDshHome,
+        DSH_GITHUB_AUTOPUSH_ENFORCE_LOCAL: '1',
+      };
+
+      // 首次原生 git push 应放行并计入今日配额
+      writeFileSync(join(projectDir, 'hook-test.txt'), 'first native push\n', 'utf8');
+      execFileSync('git', ['add', 'hook-test.txt'], { cwd: projectDir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'feat: native push 1'], { cwd: projectDir, stdio: 'ignore' });
+      execFileSync('git', ['-c', `core.hooksPath=${hooksDirPosix}`, 'push', 'origin', 'main'], {
+        cwd: projectDir,
+        env: baseEnv,
+        stdio: 'pipe',
+      });
+
+      const hookEngine = new engineMod.GitAutoPushEngine({}, { stateDir: hookStateDir, enableScheduler: false });
+      try {
+        assert.equal(hookEngine.getDailyQuotaStatus().used, 1);
+        assert.equal(hookEngine.getDailyQuotaStatus().exhausted, true);
+
+        // 第二次原生 git push 应被钩子拦截并写入待传队列
+        writeFileSync(join(projectDir, 'hook-test.txt'), 'second native push blocked\n', 'utf8');
+        execFileSync('git', ['add', 'hook-test.txt'], { cwd: projectDir, stdio: 'ignore' });
+        execFileSync('git', ['commit', '-m', 'feat: native push 2'], { cwd: projectDir, stdio: 'ignore' });
+        let blocked = false;
+        let errOut = '';
+        try {
+          execFileSync('git', ['-c', `core.hooksPath=${hooksDirPosix}`, 'push', 'origin', 'main'], {
+            cwd: projectDir,
+            env: baseEnv,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          blocked = true;
+          errOut = String(err?.stderr || err?.message || '');
+        }
+        assert.equal(blocked, true, 'second native git push should be blocked by pre-push hook');
+        assert.match(errOut, /已拦截本次 git push/);
+        assert.equal(hookEngine.getPendingQueue().length, 1);
+
+        // 显式 DSH_GITHUB_AUTOPUSH_BYPASS_HOOK=1 可放行
+        execFileSync('git', ['-c', `core.hooksPath=${hooksDirPosix}`, 'push', 'origin', 'main'], {
+          cwd: projectDir,
+          env: { ...baseEnv, DSH_GITHUB_AUTOPUSH_BYPASS_HOOK: '1' },
+          stdio: 'pipe',
+        });
+      } finally {
+        hookEngine.dispose();
+      }
+    });
+
     engine.dispose();
 
     // ---------------- 3. Host Plugin (tools + HTTP routes) ----------------

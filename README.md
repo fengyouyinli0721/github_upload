@@ -19,6 +19,7 @@
    - 默认开启「每天只上传 1 次」机制（可在面板「设置与建仓」中调整开关、每日上限或是否自动补传）。
    - 当天额度用完后，新的代码改动仍会自动完成安全扫描和**本地 `git commit`**，并持久化保存到 `$DSH_HOME/github-autopush/pending-queue.json` 待传队列，等第二天跨日或 DSH 启动后自动补传到 GitHub。
    - 如需临时当天立即推送，可在面板待传队列点击「立即补传」，或在工具 / CLI 中显式传入 `bypassDailyLimit: true` / `--bypass-daily-limit`。
+   - 支持通过 `node tools/install-git-hook.mjs` 安装 **Git 全局 `pre-push` 钩子**，对 Codex、Claude Code、命令行等所有原生 `git push` 生效；超限时自动拦截并加入待传队列（临时放行可设置环境变量 `DSH_GITHUB_AUTOPUSH_BYPASS_HOOK=1`，卸载运行 `node tools/install-git-hook.mjs --uninstall`）。
 4. **原仓库更新自动上传提示注入（`autoPushOnUpdate`，默认开启）**：
    - 宿主通过 DSH 官方 `system-prompt/assemble` 钩子向 AI 注入规则提示：只要对已有远程关联的 Git 仓库完成代码修改并验证通过，AI 会主动调用 `github_autopush` 自动安全扫描、提交并推送到原仓库，**无需用户每次额外说明**（可在面板「设置与建仓」随时一键开关）。
 4. **Codex 与 DSH 共用上传记录**：

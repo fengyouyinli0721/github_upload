@@ -15,7 +15,11 @@
 2. **Web GUI 可视化控制面板（快捷键 `Alt+G`）**：
    - 挂载在会话头部操作栏、侧栏底部按钮与 `shell.overlay` 浮层，深浅主题自动适配。
    - 实时查看工作区项目 Git 状态、点击「预演检查」或「自动提交并推送」、通过 SSE 实时跟踪每一步进度、查看历史记录、管理本地 GitHub PAT 与一键建仓。
-3. **原仓库更新自动上传提示注入（`autoPushOnUpdate`，默认开启）**：
+3. **每日限次上传与次日自动补传（默认开启，每天最多 1 次）**：
+   - 默认开启「每天只上传 1 次」机制（可在面板「设置与建仓」中调整开关、每日上限或是否自动补传）。
+   - 当天额度用完后，新的代码改动仍会自动完成安全扫描和**本地 `git commit`**，并持久化保存到 `$DSH_HOME/github-autopush/pending-queue.json` 待传队列，等第二天跨日或 DSH 启动后自动补传到 GitHub。
+   - 如需临时当天立即推送，可在面板待传队列点击「立即补传」，或在工具 / CLI 中显式传入 `bypassDailyLimit: true` / `--bypass-daily-limit`。
+4. **原仓库更新自动上传提示注入（`autoPushOnUpdate`，默认开启）**：
    - 宿主通过 DSH 官方 `system-prompt/assemble` 钩子向 AI 注入规则提示：只要对已有远程关联的 Git 仓库完成代码修改并验证通过，AI 会主动调用 `github_autopush` 自动安全扫描、提交并推送到原仓库，**无需用户每次额外说明**（可在面板「设置与建仓」随时一键开关）。
 4. **Codex 与 DSH 共用上传记录**：
    - Codex 通过 `tools/codex-autopush.mjs` 使用与 DSH 相同的安全扫描、提交和推送流程；上传来源会标记为 `Codex`。

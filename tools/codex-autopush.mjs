@@ -13,19 +13,22 @@ function usage() {
 用法:
   node tools/codex-autopush.mjs [--path <目录>] [--branch <分支>] [--remote <远程名>]
                                [--remote-url <地址>] [--message <提交说明>] [--dry-run]
+                               [--bypass-daily-limit] [--flush-queue]
 
 参数:
-  --path         要上传的本地仓库，默认当前目录
-  --branch       目标分支，默认当前分支
-  --remote       Git 远程名，默认 origin
-  --remote-url   可选的远程仓库地址；不要在地址中放 Token 或密码
-  --message      可选的提交说明
-  --dry-run      只预演安全检查，不提交、不推送，也不记入上传历史
-  --help         显示帮助`);
+  --path                要上传的本地仓库，默认当前目录
+  --branch              目标分支，默认当前分支
+  --remote              Git 远程名，默认 origin
+  --remote-url          可选的远程仓库地址；不要在地址中放 Token 或密码
+  --message             可选的提交说明
+  --dry-run             只预演安全检查，不提交、不推送，也不记入上传历史
+  --bypass-daily-limit  忽略每日上传次数上限，今天立即推送
+  --flush-queue         尝试补传待传队列中已到期的本地提交
+  --help                显示帮助`);
 }
 
 function parseArgs(argv) {
-  const options = { path: process.cwd(), dryRun: false };
+  const options = { path: process.cwd(), dryRun: false, bypassDailyLimit: false, flushQueue: false };
   const valueOptions = new Map([
     ['--path', 'path'],
     ['-p', 'path'],
@@ -43,6 +46,14 @@ function parseArgs(argv) {
     }
     if (arg === '--dry-run') {
       options.dryRun = true;
+      continue;
+    }
+    if (arg === '--bypass-daily-limit') {
+      options.bypassDailyLimit = true;
+      continue;
+    }
+    if (arg === '--flush-queue') {
+      options.flushQueue = true;
       continue;
     }
     const key = valueOptions.get(arg);
@@ -88,8 +99,18 @@ if (process.exitCode !== 2) {
   if (options.help) {
     usage();
   } else {
-    const engine = new GitAutoPushEngine();
+    const engine = new GitAutoPushEngine({}, { enableScheduler: false });
     try {
+      if (options.flushQueue) {
+        const flushRes = await engine.flushPendingQueue({
+          bypassDailyLimit: options.bypassDailyLimit,
+          source: 'codex',
+        });
+        console.log(`[Codex 补传队列] 已处理 ${flushRes.processed.length} 项，剩余待传 ${flushRes.remaining} 项。`);
+        for (const item of flushRes.processed) {
+          console.log(`- ${item.path} (${item.branch}): ${item.ok ? (item.alreadyUpToDate ? '已是最新' : '上传成功') : (item.error || '失败')}`);
+        }
+      } else {
       const result = await engine.autoPush({ ...options, source: 'codex' });
       if (result.ok) {
         if (result.dryRun) {
@@ -103,6 +124,13 @@ if (process.exitCode !== 2) {
         if (result.branch) console.log(`分支：${result.branch}`);
         const destination = result.repoWebUrl || result.remoteUrl || result.remote;
         if (destination) console.log(`仓库：${destination}`);
+      } else if (result.queued || result.blockedBy === 'daily_limit') {
+        console.log(`[Codex 上传] 今日已达每日上传上限，代码已本地提交并暂存，待 ${result.scheduledDate || '明天'} 自动上传。`);
+        if (result.commitHash) console.log(`本地提交：${result.commitHash}`);
+        if (result.branch) console.log(`分支：${result.branch}`);
+        const destination = result.repoWebUrl || result.remoteUrl || result.remote;
+        if (destination) console.log(`仓库：${destination}`);
+        if (result.hint) console.log(`说明：${result.hint}`);
       } else {
         console.log('[Codex 上传] 上传没有完成。');
         if (result.error) console.log(`结果：${result.error}`);
@@ -118,6 +146,7 @@ if (process.exitCode !== 2) {
           : '记录：本次结果未能写入 DSH 历史，请检查 DSH 数据目录的写入权限。');
       }
       if (!result.ok) process.exitCode = 1;
+      }
     } catch (err) {
       console.error(`Codex 上传工具运行失败：${err?.message || err}`);
       process.exitCode = 1;

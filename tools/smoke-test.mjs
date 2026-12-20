@@ -151,8 +151,9 @@ async function main() {
         autoGitignore: true,
         secretScan: true,
         blockOnSecret: true,
+        dailyUploadLimitEnabled: false,
       },
-      { stateDir }
+      { stateDir, enableScheduler: false }
     );
 
     await test('remoteUrlToWebUrl 正确转换 HTTPS 与 SSH 地址', async () => {
@@ -314,6 +315,82 @@ async function main() {
       assert.equal(JSON.stringify(cleared).includes(dummyToken), false);
     });
 
+    await test('每日仅上传一次机制：当日第二次自动本地提交并入队，次日自动补传成功', async () => {
+      const dailyStateDir = join(sandboxRoot, 'daily-limit-state');
+      mkdirSync(dailyStateDir, { recursive: true });
+      let mockNow = new Date('2026-12-20T12:00:00+08:00');
+      const dailyEngine = new engineMod.GitAutoPushEngine(
+        {
+          defaultBranch: 'main',
+          dailyUploadLimitEnabled: true,
+          maxDailyUploads: 1,
+          dailyQueueAutoFlush: true,
+        },
+        { stateDir: dailyStateDir, enableScheduler: false, now: () => mockNow }
+      );
+      try {
+        writeFileSync(join(projectDir, 'daily.txt'), 'day1 first push\n', 'utf8');
+        const first = await dailyEngine.autoPush({
+          path: projectDir,
+          message: 'feat: day1 first upload',
+          source: 'agent',
+        });
+        assert.equal(first.ok, true, `first daily push should succeed: ${JSON.stringify(first)}`);
+        assert.equal(first.pushed, true);
+        assert.equal(dailyEngine.getDailyQuotaStatus().used, 1);
+        assert.equal(dailyEngine.getDailyQuotaStatus().exhausted, true);
+
+        const beforeRemoteHead = (await dailyEngine.runGit(sandboxRoot, ['--git-dir', bareRepo, 'rev-parse', 'main'])).stdout.trim();
+
+        writeFileSync(join(projectDir, 'daily.txt'), 'day1 second push queued\n', 'utf8');
+        const second = await dailyEngine.autoPush({
+          path: projectDir,
+          message: 'feat: day1 queued for tomorrow',
+          source: 'agent',
+        });
+        assert.equal(second.ok, false);
+        assert.equal(second.queued, true);
+        assert.equal(second.pushed, false);
+        assert.equal(second.blockedBy, 'daily_limit');
+        assert.equal(second.scheduledDate, '2026-12-21');
+        assert.ok(second.commitHash, 'queued change should be committed locally');
+        assert.equal(dailyEngine.getPendingQueue().length, 1);
+
+        const duringRemoteHead = (await dailyEngine.runGit(sandboxRoot, ['--git-dir', bareRepo, 'rev-parse', 'main'])).stdout.trim();
+        assert.equal(duringRemoteHead, beforeRemoteHead, 'remote should not be updated while daily limit is exhausted');
+
+        // 当天尝试补传应被配额挡住
+        const sameDayFlush = await dailyEngine.flushPendingQueue({ source: 'scheduler' });
+        assert.equal(sameDayFlush.processed.length, 0);
+        assert.equal(sameDayFlush.remaining, 1);
+
+        // 跨到次日，自动补传成功并清空待传队列
+        mockNow = new Date('2026-12-21T09:00:00+08:00');
+        const nextDayFlush = await dailyEngine.flushPendingQueue({ source: 'scheduler' });
+        assert.equal(nextDayFlush.ok, true);
+        assert.equal(nextDayFlush.processed.length, 1);
+        assert.equal(nextDayFlush.processed[0].ok, true);
+        assert.equal(nextDayFlush.remaining, 0);
+        assert.equal(dailyEngine.getPendingQueue().length, 0);
+
+        const afterRemoteHead = (await dailyEngine.runGit(sandboxRoot, ['--git-dir', bareRepo, 'rev-parse', 'main'])).stdout.trim();
+        assert.notEqual(afterRemoteHead, beforeRemoteHead, 'remote should receive queued commit on next day');
+
+        // 次日额度已用完，显式 bypassDailyLimit 可立即推送
+        writeFileSync(join(projectDir, 'daily.txt'), 'day2 urgent bypass\n', 'utf8');
+        const bypassed = await dailyEngine.autoPush({
+          path: projectDir,
+          message: 'fix: urgent bypass daily limit',
+          bypassDailyLimit: true,
+          source: 'ui',
+        });
+        assert.equal(bypassed.ok, true);
+        assert.equal(bypassed.pushed, true);
+      } finally {
+        dailyEngine.dispose();
+      }
+    });
+
     engine.dispose();
 
     // ---------------- 3. Host Plugin (tools + HTTP routes) ----------------
@@ -378,6 +455,9 @@ async function main() {
         '/github-autopush/push',
         '/github-autopush/create-repo',
         '/github-autopush/history',
+        '/github-autopush/queue',
+        '/github-autopush/queue/flush',
+        '/github-autopush/queue/remove',
         '/github-autopush/events',
       ]) {
         assert.ok(registeredRoutes.has(route), `missing route: ${route}`);
@@ -458,6 +538,12 @@ async function main() {
         assert.equal(s5.status, 200);
         assert.equal(s5.json.ok, true);
         assert.ok(Array.isArray(s5.json.items));
+
+        const s6 = await httpRequest(port, 'GET', '/github-autopush/queue');
+        assert.equal(s6.status, 200);
+        assert.equal(s6.json.ok, true);
+        assert.ok(Array.isArray(s6.json.items));
+        assert.ok(s6.json.dailyQuota && typeof s6.json.dailyQuota === 'object');
       } finally {
         await new Promise((r) => server.close(r));
       }

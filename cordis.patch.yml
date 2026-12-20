@@ -23,12 +23,15 @@
 #   blockOnSecret     : 扫出敏感信息时是否阻止提交推送（默认 true）
 #   maxFileBytes      : 单文件体积拦截阈值（默认 50MB，GitHub 硬上限 100MB）
 #   autoPullRebase    : 推送前是否默认先 git pull --rebase（默认 false）
-#   autoPushOnUpdate  : 是否向 AI 系统提示注入「更新原仓库代码后自动上传，无需用户说明」规则（默认 true）
-#   commitPrefix      : 可选的 Commit 前缀（例如 "[auto] "）
-#   timeoutMs         : 单条 git 命令超时毫秒数（默认 120000）
-#   tokenEnv          : 读取 GitHub PAT 的环境变量名（默认 GITHUB_TOKEN）
-#   githubApiBase     : GitHub API 地址（默认 https://api.github.com）
-#   roots             : 额外允许在面板快速选择的项目根目录列表
+#   autoPushOnUpdate        : 是否向 AI 系统提示注入「更新原仓库代码后自动上传，无需用户说明」规则（默认 true）
+#   dailyUploadLimitEnabled : 是否开启每日上传次数限制（默认 true，超限后本地提交并暂存待次日补传）
+#   maxDailyUploads         : 每日允许成功推送到 GitHub 的最大次数（默认 1）
+#   dailyQueueAutoFlush     : 跨天或启动时是否自动补传待传队列中的本地提交（默认 true）
+#   commitPrefix            : 可选的 Commit 前缀（例如 "[auto] "）
+#   timeoutMs               : 单条 git 命令超时毫秒数（默认 120000）
+#   tokenEnv                : 读取 GitHub PAT 的环境变量名（默认 GITHUB_TOKEN）
+#   githubApiBase           : GitHub API 地址（默认 https://api.github.com）
+#   roots                   : 额外允许在面板快速选择的项目根目录列表
 # ============================================================================
 
 - insert:
@@ -45,6 +48,9 @@
         maxFileBytes: 52428800
         autoPullRebase: false
         autoPushOnUpdate: true
+        dailyUploadLimitEnabled: true
+        maxDailyUploads: 1
+        dailyQueueAutoFlush: true
         commitPrefix: ""
         timeoutMs: 120000
         tokenEnv: GITHUB_TOKEN

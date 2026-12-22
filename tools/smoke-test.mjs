@@ -356,6 +356,15 @@ async function main() {
         assert.ok(second.commitHash, 'queued change should be committed locally');
         assert.equal(dailyEngine.getPendingQueue().length, 1);
 
+        // 验证队列日志：统计待传 commit 数与按天排期日期
+        const qLog = await dailyEngine.getQueueLogSummary();
+        assert.equal(qLog.ok, true);
+        assert.equal(qLog.summary.queuedRepoCount, 1);
+        assert.ok(qLog.summary.queuedCommitCount >= 1, 'should report >=1 queued commit');
+        assert.equal(qLog.queuedItems[0].plannedUploadDate, '2026-12-21');
+        assert.ok(qLog.uploadLog.some((row) => row.kind === 'queued' && row.uploadDate === '2026-12-21'));
+        assert.ok(qLog.uploadLog.some((row) => row.kind === 'pushed' && row.uploadDate === '2026-12-20'));
+
         const duringRemoteHead = (await dailyEngine.runGit(sandboxRoot, ['--git-dir', bareRepo, 'rev-parse', 'main'])).stdout.trim();
         assert.equal(duringRemoteHead, beforeRemoteHead, 'remote should not be updated while daily limit is exhausted');
 
@@ -522,6 +531,7 @@ async function main() {
         '/github-autopush/create-repo',
         '/github-autopush/history',
         '/github-autopush/queue',
+        '/github-autopush/queue/log',
         '/github-autopush/queue/flush',
         '/github-autopush/queue/remove',
         '/github-autopush/events',
@@ -610,6 +620,13 @@ async function main() {
         assert.equal(s6.json.ok, true);
         assert.ok(Array.isArray(s6.json.items));
         assert.ok(s6.json.dailyQuota && typeof s6.json.dailyQuota === 'object');
+
+        const s7 = await httpRequest(port, 'GET', '/github-autopush/queue/log');
+        assert.equal(s7.status, 200);
+        assert.equal(s7.json.ok, true);
+        assert.ok(s7.json.summary && typeof s7.json.summary.queuedCommitCount === 'number');
+        assert.ok(Array.isArray(s7.json.queuedItems));
+        assert.ok(Array.isArray(s7.json.uploadLog));
       } finally {
         await new Promise((r) => server.close(r));
       }

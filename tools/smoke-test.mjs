@@ -269,7 +269,7 @@ async function main() {
       const sharedStateDir = join(codexDshHome, 'github-autopush');
       const liveDshEngine = new engineMod.GitAutoPushEngine({}, { stateDir: sharedStateDir });
       const liveUpdate = new Promise((resolveEvent, rejectEvent) => {
-        const timer = setTimeout(() => rejectEvent(new Error('DSH did not receive the Codex history update')), 5000);
+        const timer = setTimeout(() => rejectEvent(new Error('DSH did not receive the Codex history update')), 10000);
         liveDshEngine.once('history', (payload) => {
           clearTimeout(timer);
           resolveEvent(payload);

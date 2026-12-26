@@ -318,7 +318,7 @@ async function main() {
     await test('每日仅上传一次机制：当日第二次自动本地提交并入队，次日自动补传成功', async () => {
       const dailyStateDir = join(sandboxRoot, 'daily-limit-state');
       mkdirSync(dailyStateDir, { recursive: true });
-      let mockNow = new Date('2026-12-20T12:00:00+08:00');
+      let mockNow = new Date(2026, 11, 20, 12);
       const dailyEngine = new engineMod.GitAutoPushEngine(
         {
           defaultBranch: 'main',
@@ -374,8 +374,39 @@ async function main() {
         assert.equal(sameDayFlush.remaining, 1);
 
         // 跨到次日，自动补传成功并清空待传队列
-        mockNow = new Date('2026-12-21T09:00:00+08:00');
-        const nextDayFlush = await dailyEngine.flushPendingQueue({ source: 'scheduler' });
+        mockNow = new Date(2026, 11, 21, 0, 1);
+        const git = (...args) => execFileSync('git', args, { cwd: projectDir, encoding: 'utf8', windowsHide: true }).trim();
+        const remote = (...args) => git('--git-dir', bareRepo, ...args);
+        const queuedHead = git('rev-parse', 'HEAD');
+        assert.match(git('show', '-s', '--format=%aI', queuedHead), /^2026-12-20T12:00/);
+        writeFileSync(join(projectDir, 'draft.txt'), 'not approved');
+        git('add', 'draft.txt');
+        writeFileSync(join(projectDir, 'daily.txt'), 'edited after queue');
+        const dirty = git('status', '--porcelain');
+        const realRun = dailyEngine.runGit.bind(dailyEngine);
+        dailyEngine.runGit = (cwd, args, options) => args[0] === 'push'
+          ? Promise.resolve({ ok: false, stderr: 'test: connection reset' }) : realRun(cwd, args, options);
+        const failed = await dailyEngine.runDailyCheck();
+        assert.equal(failed.ok, false);
+        assert.equal(failed.remaining, 1);
+        assert.equal(git('rev-parse', 'HEAD'), queuedHead);
+        assert.equal(failed.dailyQuota.used, 0);
+        assert.equal((await dailyEngine.getQueueLogSummary()).dailyCalendar.at(-1).status, 'error');
+        assert.equal((await dailyEngine.runDailyCheck()).processed.length, 0, 'cooldown should suppress retry');
+        dailyEngine.runGit = realRun;
+        mockNow = new Date(2026, 11, 21, 0, 16);
+        const other = new engineMod.GitAutoPushEngine({}, { stateDir: dailyStateDir, enableScheduler: false, now: () => mockNow });
+        const [nextDayFlush, concurrent] = await Promise.all([dailyEngine.runDailyCheck(), other.runDailyCheck()]);
+        other.dispose();
+        assert.equal(concurrent.skipped, true);
+        assert.equal(git('status', '--porcelain'), dirty, 'staged/unstaged edits must remain untouched');
+        assert.equal(remote('rev-parse', 'main^'), queuedHead);
+        assert.equal(remote('rev-parse', 'main^{tree}'), git('rev-parse', `${queuedHead}^{tree}`));
+        assert.match(remote('show', '-s', '--format=%aI %cI', 'main'), /^2026-12-21T00:16:00\S+ 2026-12-21T00:16:00/);
+        assert.equal(remote('rev-parse', 'main'), git('rev-parse', 'HEAD'));
+        assert.equal((await dailyEngine.getQueueLogSummary()).dailyCalendar.at(-1).status, 'success');
+        git('restore', '--staged', 'draft.txt');
+        rmSync(join(projectDir, 'draft.txt'));
         assert.equal(nextDayFlush.ok, true);
         assert.equal(nextDayFlush.processed.length, 1);
         assert.equal(nextDayFlush.processed[0].ok, true);
@@ -397,6 +428,69 @@ async function main() {
         assert.equal(bypassed.pushed, true);
       } finally {
         dailyEngine.dispose();
+      }
+    });
+
+    await test('无改动日保底只引用已同步的默认分支，保留草稿并拒绝重复或误传', async () => {
+      const git = (...args) => execFileSync('git', args, { cwd: projectDir, encoding: 'utf8', windowsHide: true }).trim();
+      const remote = (...args) => git('--git-dir', bareRepo, ...args);
+      remote('symbolic-ref', 'HEAD', 'refs/heads/main');
+      const original = remote('rev-parse', 'main');
+      const originalTree = remote('rev-parse', 'main^{tree}');
+      let now = new Date(2026, 11, 31, 20, 59);
+      const worker = new engineMod.GitAutoPushEngine({}, {
+        stateDir: join(sandboxRoot, 'fallback-state'), enableScheduler: false, now: () => now,
+      });
+      try {
+        worker.updatePrefs({ dailySnapshotPath: projectDir });
+        writeFileSync(join(projectDir, 'draft.txt'), 'not for upload');
+        git('add', 'draft.txt');
+        assert.equal((await worker.runDailyCheck()).processed.length, 0);
+        now = new Date(2026, 11, 31, 21);
+        assert.equal((await worker.flushPendingQueue()).processed.length, 0);
+        const result = await worker.runDailyCheck();
+        assert.equal(result.ok, true, JSON.stringify(result));
+        assert.equal(result.processed[0].authorDate, '2026-12-31');
+        assert.equal(remote('rev-parse', 'main^'), original);
+        assert.equal(remote('rev-parse', 'main^{tree}'), originalTree);
+        assert.equal(git('diff', '--cached', '--name-only'), 'draft.txt');
+        now = new Date(2026, 11, 31, 23, 50);
+        assert.equal((await worker.runDailyCheck()).processed.length, 0);
+        const last = remote('rev-parse', 'main');
+        now = new Date(2027, 0, 2, 21);
+        git('commit', '-m', 'chore: unapproved work');
+        const blocked = await worker.runDailyCheck();
+        assert.equal(blocked.ok, false);
+        assert.equal(remote('rev-parse', 'main'), last);
+        const calendar = (await worker.getQueueLogSummary()).dailyCalendar;
+        assert.deepEqual(calendar.slice(-3).map(x => x.status), ['success', 'error', 'error']);
+        assert.equal(calendar.at(-2).date, '2027-01-01');
+        worker.updatePrefs({ dailyQueueAutoFlush: false });
+        assert.equal((await worker.runDailyCheck()).skipped, true);
+        git('revert', '--no-edit', 'HEAD');
+      } finally {
+        worker.dispose();
+      }
+    });
+
+    await test('原生 push 未获远端确认时不报成功，超时释放配额并显示红点', async () => {
+      let now = new Date(2026, 11, 30, 8);
+      const verifier = new engineMod.GitAutoPushEngine({}, {
+        stateDir: join(sandboxRoot, 'verification'), enableScheduler: false, now: () => now,
+      });
+      try {
+        verifier._recordHistory({ status: 'verifying', source: 'git-hook', path: projectDir,
+          branch: 'main', remote: 'origin', commitFullHash: '1'.repeat(40), commitHash: '1111111' });
+        assert.equal(verifier.getDailyQuotaStatus().used, 0);
+        assert.equal(verifier.getDailyQuotaStatus().exhausted, true);
+        now = new Date(2026, 11, 30, 8, 6);
+        await verifier.runDailyCheck();
+        assert.equal(verifier.getDailyQuotaStatus().exhausted, false);
+        assert.equal(verifier.getHistory().length, 1);
+        assert.equal(verifier.getHistory()[0].status, 'failed');
+        assert.equal((await verifier.getQueueLogSummary()).dailyCalendar.at(-1).status, 'error');
+      } finally {
+        verifier.dispose();
       }
     });
 
@@ -431,6 +525,9 @@ async function main() {
 
       const hookEngine = new engineMod.GitAutoPushEngine({}, { stateDir: hookStateDir, enableScheduler: false });
       try {
+        assert.equal(hookEngine.getDailyQuotaStatus().reserved, 1);
+        assert.equal(hookEngine.getHistory(1)[0].status, 'verifying');
+        await hookEngine.runDailyCheck();
         assert.equal(hookEngine.getDailyQuotaStatus().used, 1);
         assert.equal(hookEngine.getDailyQuotaStatus().exhausted, true);
 
@@ -627,6 +724,7 @@ async function main() {
         assert.ok(s7.json.summary && typeof s7.json.summary.queuedCommitCount === 'number');
         assert.ok(Array.isArray(s7.json.queuedItems));
         assert.ok(Array.isArray(s7.json.uploadLog));
+        assert.equal(s7.json.dailyCalendar.length, 14);
       } finally {
         await new Promise((r) => server.close(r));
       }

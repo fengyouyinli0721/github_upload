@@ -13,7 +13,7 @@ function usage() {
 用法:
   node tools/codex-autopush.mjs [--path <目录>] [--branch <分支>] [--remote <远程名>]
                                [--remote-url <地址>] [--message <提交说明>] [--dry-run]
-                               [--bypass-daily-limit] [--flush-queue]
+                               [--bypass-daily-limit] [--flush-queue | --daily-check]
 
 参数:
   --path                要上传的本地仓库，默认当前目录
@@ -23,6 +23,7 @@ function usage() {
   --message             可选的提交说明
   --dry-run             只预演安全检查，不提交、不推送，也不记入上传历史
   --bypass-daily-limit  忽略每日上传次数上限，今天立即推送
+  --daily-check         按插件设置执行当日补传与保底检查
   --flush-queue         尝试补传待传队列中已到期的本地提交
   --help                显示帮助`);
 }
@@ -52,6 +53,7 @@ function parseArgs(argv) {
       options.bypassDailyLimit = true;
       continue;
     }
+    if (arg === '--daily-check') { options.dailyCheck = true; continue; }
     if (arg === '--flush-queue') {
       options.flushQueue = true;
       continue;
@@ -66,6 +68,7 @@ function parseArgs(argv) {
     }
     throw new Error(`不认识的参数：${arg}`);
   }
+  if (options.dryRun && (options.dailyCheck || options.flushQueue)) throw new Error('队列检查不支持 --dry-run');
   options.path = resolve(options.path);
   return options;
 }
@@ -101,12 +104,17 @@ if (process.exitCode !== 2) {
   } else {
     const engine = new GitAutoPushEngine({}, { enableScheduler: false });
     try {
-      if (options.flushQueue) {
+      if (options.dailyCheck) {
+        const result = await engine.runDailyCheck();
+        console.log(`[DSH 每日检查] 处理 ${result.processed.length} 项，${result.ok ? '已完成' : result.error}`);
+        if (!result.ok) process.exitCode = 1;
+      } else if (options.flushQueue) {
         const flushRes = await engine.flushPendingQueue({
           bypassDailyLimit: options.bypassDailyLimit,
           source: 'codex',
         });
         console.log(`[Codex 补传队列] 已处理 ${flushRes.processed.length} 项，剩余待传 ${flushRes.remaining} 项。`);
+        if (!flushRes.ok) process.exitCode = 1;
         for (const item of flushRes.processed) {
           console.log(`- ${item.path} (${item.branch}): ${item.ok ? (item.alreadyUpToDate ? '已是最新' : '上传成功') : (item.error || '失败')}`);
         }
@@ -121,6 +129,9 @@ if (process.exitCode !== 2) {
           console.log('[Codex 上传] 上传成功。');
         }
         if (result.commitHash) console.log(`提交：${result.commitHash}`);
+        if (result.authorDate) console.log(`作者日期：${result.authorDate}`);
+        if (result.snapshotOf) console.log(`快照来源：${result.snapshotOf}`);
+        if (result.hint) console.log(`说明：${result.hint}`);
         if (result.branch) console.log(`分支：${result.branch}`);
         const destination = result.repoWebUrl || result.remoteUrl || result.remote;
         if (destination) console.log(`仓库：${destination}`);

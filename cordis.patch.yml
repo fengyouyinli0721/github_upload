@@ -3,7 +3,8 @@
 # ============================================================================
 #
 # 【功能概述】
-#   1. 为 DSH AI Agent 注册 4 个原生工具：
+#   1. 为 DSH AI Agent 注册 5 个原生工具：
+#      - github_repository_memory: 保存与检索已上传仓库的用途说明和本地路径
 #      - github_repo_status : 检查项目 Git 状态、分支、远程与认证就绪度
 #      - github_autopush    : 安全扫描 + 智能 Commit + 自动提交推送（支持 dryRun 预演）
 #      - github_create_repo : 调用 GitHub API 自动新建仓库并绑定 origin

@@ -1,8 +1,8 @@
 {
   "name": "dsh-github-autopush",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Codex 与 DSH 共用上传记录的 GitHub 自动上传插件：安全扫描、自动提交推送、通俗失败说明和可视化历史。",
+  "description": "Codex 与 DSH 共用的 GitHub 自动上传插件：仓库用途与路径记忆、目标核对、安全扫描、自动提交推送和可视化历史。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -14,6 +14,9 @@
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "node --test tools/repository-memory-test.mjs && node tools/smoke-test.mjs"
   },
   "files": [
     "lib",

@@ -20,6 +20,11 @@ function usage() {
   --branch              目标分支，默认当前分支
   --remote              Git 远程名，默认 origin
   --remote-url          可选的远程仓库地址；不要在地址中放 Token 或密码
+  --list-repositories   查看已成功上传的仓库地址、用途说明与本地目录（不上传）
+  --query               按名称、路径或用途检索仓库记忆
+  --expected-repository 已核对的 GitHub 目标断言，地址不符即停止（不改远程）
+  --repository-description 成功上传后保存的项目用途说明
+  --describe-repository 为指定已上传仓库保存 --repository-description（不上传）
   --message             可选的提交说明
   --dry-run             只预演安全检查，不提交、不推送，也不记入上传历史
   --bypass-daily-limit  忽略每日上传次数上限，今天立即推送
@@ -36,6 +41,10 @@ function parseArgs(argv) {
     ['--branch', 'branch'],
     ['--remote', 'remote'],
     ['--remote-url', 'remoteUrl'],
+    ['--expected-repository', 'expectedRepository'],
+    ['--repository-description', 'repositoryDescription'],
+    ['--describe-repository', 'describeRepository'],
+    ['--query', 'query'],
     ['--message', 'message'],
     ['-m', 'message'],
   ]);
@@ -45,6 +54,7 @@ function parseArgs(argv) {
       options.help = true;
       continue;
     }
+    if (arg === '--list-repositories') { options.listRepositories = true; continue; }
     if (arg === '--dry-run') {
       options.dryRun = true;
       continue;
@@ -69,6 +79,8 @@ function parseArgs(argv) {
     throw new Error(`不认识的参数：${arg}`);
   }
   if (options.dryRun && (options.dailyCheck || options.flushQueue)) throw new Error('队列检查不支持 --dry-run');
+  if ([options.listRepositories, options.describeRepository, options.dailyCheck, options.flushQueue].filter(Boolean).length > 1)
+    throw new Error('仓库记忆查询、编辑和队列操作不能同时执行');
   options.path = resolve(options.path);
   return options;
 }
@@ -104,7 +116,16 @@ if (process.exitCode !== 2) {
   } else {
     const engine = new GitAutoPushEngine({}, { enableScheduler: false });
     try {
-      if (options.dailyCheck) {
+      if (options.listRepositories) {
+        const result = engine.getSavedRepositories({ query: options.query || '' });
+        console.log(JSON.stringify(result, null, 2));
+        if (!result.ok) process.exitCode = 1;
+      } else if (options.describeRepository) {
+        if (!options.repositoryDescription) throw new Error('保存说明需要 --repository-description');
+        const result = engine.updateSavedRepository({ repoUrl: options.describeRepository, description: options.repositoryDescription });
+        console.log(JSON.stringify(result, null, 2));
+        if (!result.ok) process.exitCode = 1;
+      } else if (options.dailyCheck) {
         const result = await engine.runDailyCheck();
         console.log(`[DSH 每日检查] 处理 ${result.processed.length} 项，${result.ok ? '已完成' : result.error}`);
         if (!result.ok) process.exitCode = 1;
@@ -156,6 +177,8 @@ if (process.exitCode !== 2) {
           ? '记录：已写入 DSH「上传记录」，Codex 和 DSH 可查看同一结果。'
           : '记录：本次结果未能写入 DSH 历史，请检查 DSH 数据目录的写入权限。');
       }
+      const memoryError = engine.getState().repositoryMemoryError;
+      if (memoryError) console.log('仓库记忆保存/读取异常：' + memoryError);
       if (!result.ok) process.exitCode = 1;
       }
     } catch (err) {

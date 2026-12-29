@@ -616,8 +616,8 @@ async function main() {
     mkdirSync(hostStateDir, { recursive: true });
     const hostHandle = hostMod.apply(mockCtx, { stateDir: hostStateDir, roots: [projectDir] });
 
-    await test('宿主正确注册 4 个 AI Agent 工具、7 条 HTTP/SSE 路由与自动同步提示钩子', async () => {
-      for (const name of ['github_repo_status', 'github_autopush', 'github_create_repo', 'github_push_history']) {
+    await test('宿主正确注册 5 个 AI Agent 工具、HTTP/SSE 路由与两类提示钩子', async () => {
+      for (const name of ['github_repository_memory', 'github_repo_status', 'github_autopush', 'github_create_repo', 'github_push_history']) {
         assert.ok(registeredTools.has(name), `missing tool: ${name}`);
       }
       for (const route of [
@@ -627,6 +627,7 @@ async function main() {
         '/github-autopush/push',
         '/github-autopush/create-repo',
         '/github-autopush/history',
+        '/github-autopush/repositories',
         '/github-autopush/queue',
         '/github-autopush/queue/log',
         '/github-autopush/queue/flush',
@@ -650,6 +651,7 @@ async function main() {
       hostHandle.engine.updatePrefs({ autoPushOnUpdate: false });
       const outOff = await hook(baseAssembly, {}, async () => baseAssembly);
       assert.equal(outOff.contexts.some((c) => c.name === 'dsh-github-autopush:auto-sync'), false, 'should not inject when autoPushOnUpdate is false');
+      assert.ok(outOff.contexts.some(c => c.name === 'dsh-github-autopush:repository-memory'), 'repository identification must stay enabled');
       hostHandle.engine.updatePrefs({ autoPushOnUpdate: true });
     });
 

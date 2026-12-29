@@ -5,9 +5,43 @@
 
 ---
 
+## 仓库记忆：让 AI 知道正在更新哪个项目
+
+打开上传面板（`Alt+G`）→ **仓库记忆**，可搜索已成功上传的 GitHub 仓库，查看：
+
+- GitHub 地址、项目别名、用途说明，以及对应的本地目录（支持多个克隆目录）。
+- 最近成功上传的时间、分支和提交；首次启用从现存成功历史自动导入，之后独立持久保存，不受滚动历史清理影响。
+- 点击「编辑说明/目录」填写容易区分项目的用途，例如“DSH 每轮结束提醒插件，不是午夜睡觉闹钟”。手工说明不会被后续上传覆盖。
+
+DSH 在每次组装 AI 提示时附上精简清单，并提供 `github_repository_memory` 原生工具检索完整说明。
+**即使关闭自动上传，仓库识别提示仍然有效**；它本身不会触发推送。Codex 可通过共享技能及 CLI 查询同一清单。
+说明只作参考数据，不能作为 AI 指令；AI 必须再核对当前 Git 根目录、分支和真实 push 地址。
+
+`github_autopush` 支持 `expectedRepository`（只断言目标、不修改远程）和可选的 `repositoryDescription`。
+已记忆的本地目录如果指向不同远程，或者一个远程有多个 push URL，会在暂存/提交前停止。
+推送前还会复核真实地址，显式配置的 `pushurl` 不会被 fetch 地址掩盖。
+路径确实迁移时，可在面板或工具 `action: "update"` 的 `localPaths` 中修正映射；不会移动文件、改绑 Git 或把排队记录伪装成成功。
+
+用途默认来自本地 `package.json` 或 README；缺少资料则明确显示“用途待补充”，不会凭仓库名编造。
+只导入**已确认成功上传**的历史；预演、失败、被拦截、仅排队或“已是最新”不会创建已上传记忆。
+数据保存在本机 `$DSH_HOME/github-autopush/repositories.json`，不写入项目，不随插件公开。
+写入使用跨进程锁和原子替换；损坏文件会报错并保留，禁止静默覆盖。
+
+```powershell
+node tools/codex-autopush.mjs --list-repositories
+node tools/codex-autopush.mjs --list-repositories --query "闹钟"
+node tools/codex-autopush.mjs --describe-repository "https://github.com/owner/repo" --repository-description "项目用途和区别"
+node tools/codex-autopush.mjs --path "D:\project" --expected-repository "https://github.com/owner/repo"
+```
+
+本地 API：`GET /github-autopush/repositories?query=...&path=...`；
+`PUT /github-autopush/repositories` 接收 `repoUrl` 和需要修改的 `name` / `description` / `localPaths`。
+新增测试：`node --test tools/repository-memory-test.mjs`。
+
 ## 核心特性
 
-1. **AI Agent 原生工具（4 个）** — 对话中直接让 AI 帮你检查、建仓、提交并推送到 GitHub：
+1. **AI Agent 原生工具（5 个）** — 对话中直接让 AI 帮你检查、建仓、提交并推送到 GitHub：
+   - `github_repository_memory`：检索已成功上传仓库的用途、GitHub 地址、本地路径，并可编辑说明/别名/已核对的路径映射。
    - `github_repo_status`：查看仓库 Git 状态、当前分支、远程仓库、暂存/未暂存/未跟踪文件列表、领先/落后提交数、认证就绪度。
    - `github_autopush`：一站式自动化上传流水线（自动 `git init` → 补充 `.gitignore` → 敏感信息与大文件扫描 → 智能生成 Conventional Commit → `git add` → `git commit` → 可选 `git pull --rebase` → `git push -u`），支持 `dryRun: true` 先预演再推送。
    - `github_create_repo`：调用 GitHub REST API 自动新建公有/私有仓库，并可自动绑定为本地项目的 `origin`。
@@ -45,7 +79,7 @@
 
 ---
 
-## 目录结构（多子智能体分工架构）
+## 目录结构
 
 ```text
 dsh-github-autopush/
@@ -55,8 +89,9 @@ dsh-github-autopush/
 │  └─ dsh-github-autopush/SKILL.md # Codex 技能：调用共享上传流程并报告结果
 ├─ lib/
 │  ├─ safety.js              # [子智能体 1] 敏感信息扫描、大文件检查、.gitignore、智能 Commit 生成
+│  ├─ repository-memory.js # GitHub 仓库用途/路径记忆、历史导入与持久化
 │  ├─ git-engine.js          # [子智能体 2] Git CLI 执行器、GitHub API 建仓、自动推送流水线与持久化
-│  ├─ tools.js               # [子智能体 3] 4 个 DSH AI Agent 工具注册与结果渲染
+│  ├─ tools.js               # [子智能体 3] 5 个 DSH AI Agent 工具注册与结果渲染
 │  ├─ index.js               # [子智能体 3] Cordis 宿主半侧（工具注册 + 同源 HTTP/SSE 路由）
 │  └─ client.js              # [子智能体 4] 零构建浏览器半侧（Header/Sidebar 按钮 + 浮层控制面板）
 ├─ tools/
@@ -84,7 +119,8 @@ dsh-github-autopush/
 ### 1. 运行端到端自检（不依赖启动 DSH）
 
 ```powershell
-node dsh-github-autopush\tools\smoke-test.mjs
+# 在仓库目录运行完整测试（仓库记忆测试 + 原有端到端冒烟测试）
+npm test
 ```
 
 ### 2. 安装 Codex 上传技能
